@@ -62,7 +62,7 @@ class MainActivity : Activity() {
 
         apiKey = EditText(this).apply {
             hint = "OpenAI API açarı (sk-...)"
-            singleLine = true
+            setSingleLine(true)
             inputType =  textPasswordType()
             setText(prefs.getString("api_key", "") ?: "")
         }
