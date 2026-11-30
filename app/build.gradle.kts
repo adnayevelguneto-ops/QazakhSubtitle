@@ -27,5 +27,5 @@ android {
 }
 dependencies {
     implementation("dev.ffmpegkit-maintained:whisper-android:1.0.0")
-    implementation("dev.ffmpegkit-maintained:ffmpeg-kit-min:8.1.7")
+    implementation("dev.ffmpegkit-maintained:ffmpeg-kit-full:8.1.7")
 }
