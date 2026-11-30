@@ -25,3 +25,6 @@ android {
         jvmTarget = "17"
     }
 }
+dependencies {
+    implementation("dev.ffmpegkit-maintained:whisper-android:1.0.0")
+}
