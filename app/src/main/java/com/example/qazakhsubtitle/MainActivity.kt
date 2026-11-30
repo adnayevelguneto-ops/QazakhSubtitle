@@ -3,9 +3,6 @@ package com.example.qazakhsubtitle
 
 import android.app.Activity
 import android.content.Intent
-import android.media.MediaExtractor
-import android.media.MediaFormat
-import android.media.MediaMuxer
 import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
@@ -186,7 +183,7 @@ class MainActivity : Activity() {
 
         scope.launch {
             var model: dev.ffmpegkit.whisper.WhisperModel? = null
-            var audioMp4: File? = null
+            var videoInput: File? = null
             var audioWav: File? = null
 
             try {
@@ -194,16 +191,20 @@ class MainActivity : Activity() {
 
                     val modelFile = File(filesDir, MODEL_NAME)
 
-                    if (!modelFile.exists() || modelFile.length() < 100_000_000L) {
+                    if (!modelFile.exists() ||
+                        modelFile.length() < 100_000_000L
+                    ) {
                         modelFile.delete()
 
                         withContext(Dispatchers.Main) {
-                            status.text = "Whisper modeli yüklənir. Bu, ilk dəfə baş verir..."
+                            status.text =
+                                "Whisper modeli yüklənir. Bu, ilk dəfə baş verir..."
                         }
 
                         downloadModel(modelFile) { percent ->
                             runOnUiThread {
-                                status.text = "Whisper modeli yüklənir: $percent%"
+                                status.text =
+                                    "Whisper modeli yüklənir: $percent%"
                             }
                         }
                     }
@@ -218,20 +219,20 @@ class MainActivity : Activity() {
                     )
 
                     withContext(Dispatchers.Main) {
-                        status.text = "Videonun audiosu çıxarılır..."
+                        status.text = "Video telefona köçürülür..."
                     }
 
-                    audioMp4 = extractAudio(uri)
+                    videoInput = copyVideoToCache(uri)
 
                     audioWav = File(cacheDir, "whisper_audio.wav")
                     if (audioWav!!.exists()) audioWav!!.delete()
 
                     withContext(Dispatchers.Main) {
-                        status.text = "Audio WAV formatına çevrilir..."
+                        status.text = "Videodan audio çıxarılır və WAV-a çevrilir..."
                     }
 
                     val command =
-                        "-y -i ${quote(audioMp4!!.absolutePath)} " +
+                        "-y -i ${quote(videoInput!!.absolutePath)} " +
                         "-vn -ac 1 -ar 16000 -c:a pcm_s16le " +
                         quote(audioWav!!.absolutePath)
 
@@ -248,7 +249,8 @@ class MainActivity : Activity() {
                     }
 
                     withContext(Dispatchers.Main) {
-                        status.text = "Whisper qazax dilində danışığı tanıyır..."
+                        status.text =
+                            "Whisper qazax dilində danışığı tanıyır..."
                     }
 
                     val transcription = Whisper.transcribe(
@@ -277,7 +279,7 @@ class MainActivity : Activity() {
                     } catch (_: Exception) {
                     }
 
-                    audioMp4?.delete()
+                    videoInput?.delete()
                     audioWav?.delete()
                 }
 
@@ -287,11 +289,33 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun copyVideoToCache(uri: Uri): File {
+        val output = File(cacheDir, "selected_video_input")
+        if (output.exists()) output.delete()
+
+        contentResolver.openInputStream(uri).use { input ->
+            if (input == null) {
+                throw Exception("Video faylı oxuna bilmədi.")
+            }
+
+            FileOutputStream(output).use { out ->
+                input.copyTo(out)
+            }
+        }
+
+        if (!output.exists() || output.length() == 0L) {
+            throw Exception("Video telefona köçürülə bilmədi.")
+        }
+
+        return output
+    }
+
     private fun downloadModel(
         destination: File,
         onProgress: (Int) -> Unit
     ) {
-        val connection = URL(MODEL_URL).openConnection() as HttpURLConnection
+        val connection =
+            URL(MODEL_URL).openConnection() as HttpURLConnection
 
         try {
             connection.connectTimeout = 30000
@@ -301,7 +325,9 @@ class MainActivity : Activity() {
             connection.connect()
 
             if (connection.responseCode !in 200..299) {
-                throw Exception("Model yüklənmədi: HTTP ${connection.responseCode}")
+                throw Exception(
+                    "Model yüklənmədi: HTTP ${connection.responseCode}"
+                )
             }
 
             val total = connection.contentLengthLong
@@ -348,93 +374,12 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun extractAudio(uri: Uri): File {
-        val output = File(cacheDir, "audio_for_whisper.mp4")
-        if (output.exists()) output.delete()
-
-        val extractor = MediaExtractor()
-        var muxer: MediaMuxer? = null
-
-        try {
-            extractor.setDataSource(this, uri, null)
-
-            var audioTrack = -1
-            var format: MediaFormat? = null
-
-            for (i in 0 until extractor.trackCount) {
-                val f = extractor.getTrackFormat(i)
-                val mime = f.getString(MediaFormat.KEY_MIME) ?: ""
-
-                if (mime.startsWith("audio/")) {
-                    audioTrack = i
-                    format = f
-                    break
-                }
-            }
-
-            if (audioTrack < 0 || format == null) {
-                throw Exception("Videoda audio treki tapılmadı.")
-            }
-
-            extractor.selectTrack(audioTrack)
-
-            muxer = MediaMuxer(
-                output.absolutePath,
-                MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
-            )
-
-            val outTrack = muxer.addTrack(format)
-            muxer.start()
-
-            val bufferSize =
-                if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
-                    format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE)
-                        .coerceAtLeast(256 * 1024)
-                } else {
-                    1024 * 1024
-                }
-
-            val buffer = java.nio.ByteBuffer.allocateDirect(bufferSize)
-            val info = android.media.MediaCodec.BufferInfo()
-
-            while (true) {
-                buffer.clear()
-
-                val size = extractor.readSampleData(buffer, 0)
-                if (size < 0) break
-
-                info.offset = 0
-                info.size = size
-                info.presentationTimeUs = extractor.sampleTime
-                info.flags = extractor.sampleFlags
-
-                muxer.writeSampleData(outTrack, buffer, info)
-                extractor.advance()
-            }
-
-            muxer.stop()
-
-            if (output.length() == 0L) {
-                throw Exception("Videodan audio çıxarıla bilmədi.")
-            }
-
-            return output
-
-        } finally {
-            try {
-                muxer?.release()
-            } catch (_: Exception) {
-            }
-
-            extractor.release()
-        }
-    }
-
     private fun createSrt(segments: List<*>): String {
         val output = StringBuilder()
 
         segments.forEachIndexed { index, segment ->
-            val item = segment as dev.ffmpegkit.whisper.WhisperSegment
+            val item =
+                segment as dev.ffmpegkit.whisper.WhisperSegment
 
             output.append(index + 1)
             output.append('\n')
